@@ -48,7 +48,7 @@ object Guard {
         if (!granted()) return
         scope.launch {
             // Ada perubahan yang belum dikonfirmasi dari sesi sebelumnya
-            if (left == 0 && pending().isNotEmpty()) mutex.withLock { restore() }
+            mutex.withLock { if (left == 0) restore() }
             refresh()
         }
     }
@@ -73,7 +73,7 @@ object Guard {
     }
 
     fun run(cmd: String) {
-        scope.launch { status = mutex.withLock { exec(cmd) }; refresh() }
+        scope.launch { status = mutex.withLock { exec(cmd) } }
     }
 
     /** kind: "size" atau "density" */
@@ -130,13 +130,14 @@ object Guard {
     }
 
     fun resetAll(cmd: String) {
-        timer?.cancel()
         scope.launch {
             mutex.withLock {
-                disarm()
-                val result = exec(cmd)
-                if (ok(result)) prefs?.edit()?.clear()?.commit()
-                left = 0; status = result
+                timer?.cancel()
+                left = 0
+                // Batalkan dulu yang belum dikonfirmasi
+                restore()
+                // Kalau restore gagal, cadangan shell tetap aktif
+                if (pending().isEmpty()) status = exec(cmd)
             }
             refresh()
         }
