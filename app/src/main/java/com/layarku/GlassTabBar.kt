@@ -15,7 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-// Membengkokkan gambar di dekat tepi, seperti lensa
+// Lensa di tepi, dengan sedikit pecahan warna
 private const val LENS = """
 uniform shader img;
 uniform float2 size;
@@ -41,7 +41,11 @@ half4 main(float2 p) {
     float2 q = float2(max(abs(c.x) - (size.x * 0.5 - r), 0.0) * sign(c.x), c.y);
     float len = length(q);
     float t = clamp((len - (r - band)) / band, 0.0, 1.0);
-    return img.eval(p - q / max(len, 0.001) * t * t * band * 0.9);
+    float2 d = q / max(len, 0.001) * t * t * band;
+    half4 col = img.eval(p - d);
+    col.r = img.eval(p - d * 1.15).r;
+    col.b = img.eval(p - d * 0.85).b;
+    return col;
 }
 """
 
@@ -54,37 +58,42 @@ fun GlassTabBar(tabs: List<Pair<String, String>>, pager: PagerState, behind: Gra
     var held by remember { mutableStateOf(false) }
     val press by animateFloatAsState(if (held) 1f else 0f, spring(0.55f, 300f), label = "press")
     val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LENS) else null }
-    val rim = Brush.verticalGradient(listOf(Color.White.copy(0.85f), Color.White.copy(0.1f), Color.White.copy(0.45f)))
+    val rim = remember {
+        Brush.verticalGradient(listOf(Color.White.copy(0.85f), Color.White.copy(0.1f), Color.White.copy(0.45f)))
+    }
 
     BoxWithConstraints(Modifier.fillMaxWidth().height(72.dp)
         .graphicsLayer { scaleX = 1f + press * 0.02f; scaleY = 1f + press * 0.02f }
         .onGloballyPositioned { origin = it.positionInRoot() }
         .clip(CircleShape)
-        .drawBehind {
-            val blur = RenderEffect.createBlurEffect(5.dp.toPx(), 5.dp.toPx(), Shader.TileMode.CLAMP)
+        .drawWithCache {
+            // Efek hanya dibuat saat ukuran berubah, bukan tiap frame
+            val blur = RenderEffect.createBlurEffect(2.dp.toPx(), 2.dp.toPx(), Shader.TileMode.CLAMP)
             glass.renderEffect = if (Build.VERSION.SDK_INT >= 33 && shader != null) {
                 shader.setFloatUniform("size", size.width, size.height)
-                shader.setFloatUniform("band", 22.dp.toPx())
+                shader.setFloatUniform("band", 28.dp.toPx())
                 RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(shader, "img"), blur)
                     .asComposeRenderEffect()
             } else blur.asComposeRenderEffect()
-            glass.record(IntSize(size.width.toInt(), size.height.toInt())) {
-                translate(-origin.x, -origin.y) { drawLayer(behind) }
+            onDrawBehind {
+                glass.record(IntSize(size.width.toInt(), size.height.toInt())) {
+                    translate(-origin.x, -origin.y) { drawLayer(behind) }
+                }
+                drawLayer(glass)
+                drawRect(c.surface.copy(alpha = 0.22f))
             }
-            drawLayer(glass)
-            drawRect(c.surface.copy(alpha = 0.42f))
         }
         .border(1.2.dp, rim, CircleShape)) {
         val item = constraints.maxWidth.toFloat() / tabs.size
 
-        // Gelembung mengikuti posisi halaman, jadi geraknya menyatu dengan geseran
+        // Gelembung mengikuti posisi halaman
         Box(Modifier.fillMaxHeight().width(maxWidth / tabs.size)
             .graphicsLayer {
                 val move = pager.currentPageOffsetFraction
-                val stretch = kotlin.math.abs(move) * 0.35f
+                val stretch = kotlin.math.abs(move) * 0.5f
                 translationX = (pager.currentPage + move) * item
-                scaleX = 1f + stretch + press * 0.08f
-                scaleY = 1f - stretch * 0.3f + press * 0.08f
+                scaleX = 1f + stretch + press * 0.12f
+                scaleY = 1f - stretch * 0.3f + press * 0.12f
             }
             .padding(5.dp).clip(CircleShape)
             .background(Brush.verticalGradient(listOf(Color.White.copy(0.35f), Blue.copy(0.28f))))
@@ -106,9 +115,4 @@ fun GlassTabBar(tabs: List<Pair<String, String>>, pager: PagerState, behind: Gra
                     },
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(emoji, fontSize = 20.sp)
-                    Text(name, fontSize = 12.sp, color = c.onSurface)
-                }
-            }
-        }
-    }
-}
+                    Text(name,
