@@ -1,144 +1,76 @@
 package com.layarku
 
-import android.content.Context
-import android.content.SharedPreferences
-import android.content.pm.PackageManager
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import rikka.shizuku.Shizuku
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.*
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-private const val TOKEN = "/data/local/tmp/layarku_token"
-private const val SECONDS = 10
+private fun rim(top: Float) = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = top), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = top / 2))
+)
 
-/** Hidup selama proses, jadi timer tidak ikut mati saat Activity dibuat ulang. */
-object Guard {
-    var status by mutableStateOf("Aktifkan Shizuku, lalu ketuk Beri izin")
-    var info by mutableStateOf("Belum dimuat")
-    var left by mutableIntStateOf(0)
-    var width by mutableStateOf("")
-    var height by mutableStateOf("")
-    var dpi by mutableFloatStateOf(440f)
+@Composable
+fun GlassTabBar(tabs: List<String>, selected: Int, haze: HazeState, onSelect: (Int) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val select by rememberUpdatedState(onSelect)
+    val glass = HazeStyle(backgroundColor = c.background, tint = HazeTint(c.surface.copy(alpha = 0.35f)), blurRadius = 30.dp)
 
-    private val scope = MainScope()
-    private val mutex = Mutex()
-    private var timer: Job? = null
-    private var prefs: SharedPreferences? = null
+    BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp).clip(CircleShape).hazeEffect(haze, glass)
+        .border(1.dp, rim(0.6f), CircleShape).padding(4.dp)) {
+        val tabWidth = maxWidth / tabs.size
+        val px = with(LocalDensity.current) { tabWidth.toPx() }
+        val last = tabs.lastIndex.toFloat()
+        var drag by remember { mutableStateOf<Float?>(null) }
+        val target = drag ?: selected.toFloat()
+        val pos by animateFloatAsState(target, spring(0.65f, Spring.StiffnessMediumLow), label = "pos")
+        val press by animateFloatAsState(if (drag != null) 1f else 0f, label = "press")
 
-    fun start(context: Context) {
-        if (prefs != null) return
-        prefs = context.applicationContext.getSharedPreferences("guard", Context.MODE_PRIVATE)
-        val old = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            log("CRASH: ${e.stackTraceToString()}"); old?.uncaughtException(t, e)
-        }
-        Shizuku.addRequestPermissionResultListener { _, result ->
-            if (result == PackageManager.PERMISSION_GRANTED) { status = "Izin aktif"; connect() }
-            else status = "Izin ditolak"
-        }
-        Shizuku.addBinderReceivedListenerSticky { connect() }
-    }
-
-    fun granted() = runCatching {
-        Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-    }.getOrDefault(false)
-
-    private fun connect() {
-        if (!granted()) return
-        scope.launch {
-            // Ada perubahan yang belum dikonfirmasi dari sesi sebelumnya
-            if (left == 0 && pending().isNotEmpty()) mutex.withLock { restore() }
-            refresh()
-        }
-    }
-
-    private suspend fun exec(cmd: String) = withContext(Dispatchers.IO) { sh(cmd) }
-    private fun ok(result: String) = result.startsWith("Berhasil")
-    private fun pending() = listOfNotNull(
-        prefs?.getString("size", null), prefs?.getString("density", null)
-    ).joinToString(" && ")
-
-    fun refresh() {
-        scope.launch {
-            val out = exec("wm size; wm density")
-            info = out.removePrefix("Berhasil. ")
-            if (!ok(out)) return@launch
-            // Baris Override muncul setelah Physical, jadi ambil yang terakhir
-            Regex("size: (\\d+)x(\\d+)").findAll(out).lastOrNull()?.let {
-                width = it.groupValues[1]; height = it.groupValues[2]
+        // Gelembung kaca: melar saat bergerak, membesar saat ditahan
+        Box(Modifier.offset { IntOffset((pos * px).roundToInt(), 0) }.width(tabWidth).fillMaxHeight()
+            .graphicsLayer {
+                val stretch = (abs(target - pos) * 0.2f).coerceAtMost(0.2f)
+                scaleX = 1f + stretch + press * 0.04f
+                scaleY = 1f - stretch / 2 + press * 0.04f
             }
-            Regex("density: (\\d+)").findAll(out).lastOrNull()?.let { dpi = it.groupValues[1].toFloat() }
-        }
-    }
+            .clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(Blue.copy(alpha = 0.38f), Blue.copy(alpha = 0.14f))))
+            .border(1.dp, rim(0.8f), CircleShape))
 
-    fun run(cmd: String) {
-        scope.launch { status = mutex.withLock { exec(cmd) }; refresh() }
-    }
-
-    /** kind: "size" atau "density" */
-    fun risky(kind: String, value: String) {
-        scope.launch {
-            mutex.withLock {
-                val now = exec("wm $kind")
-                if (!ok(now)) { status = now; return@withLock }
-                timer?.cancel()
-                // Simpan nilai asal hanya sekali, supaya perubahan beruntun tetap bisa dipulihkan
-                if (prefs?.contains(kind) != true) {
-                    val before = Regex("Override \\w+: ([0-9x]+)").find(now)?.groupValues?.get(1) ?: "reset"
-                    prefs?.edit()?.putString(kind, "wm $kind $before")?.commit()
-                }
-                // Cadangan di sisi shell, jalan walau app mati
-                val token = System.currentTimeMillis().toString()
-                val armed = exec("echo $token > $TOKEN && { setsid sh -c 'sleep ${SECONDS + 5}; " +
-                    "[ \"\$(cat $TOKEN)\" = $token ] && { ${pending()}; }' >/dev/null 2>&1 </dev/null & }")
-                if (!ok(armed)) { status = armed; restore(); return@withLock }
-                val result = exec("wm $kind $value")
-                status = result
-                if (!ok(result)) { restore(); return@withLock }
-                left = SECONDS
-                timer = scope.launch {
-                    while (left > 0) { delay(1000); left-- }
-                    // Job terpisah, supaya tidak terpotong oleh timer?.cancel()
-                    scope.launch { mutex.withLock { restore() }; refresh() }
+        Row(Modifier.fillMaxSize().pointerInput(px, tabs.size) {
+            detectHorizontalDragGestures(
+                onDragStart = { drag = (it.x / px - 0.5f).coerceIn(0f, last) },
+                onDragEnd = { drag?.let { select(it.roundToInt()) }; drag = null },
+                onDragCancel = { drag = null }
+            ) { change, amount ->
+                change.consume()
+                drag = ((drag ?: 0f) + amount / px).coerceIn(0f, last)
+            }
+        }) {
+            tabs.forEachIndexed { i, name ->
+                Box(Modifier.weight(1f).fillMaxHeight()
+                    .clickable(interactionSource = null, indication = null) { select(i) },
+                    contentAlignment = Alignment.Center) {
+                    Text(name, color = c.onSurface,
+                        fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
-            refresh()
-        }
-    }
-
-    private suspend fun disarm() = exec("echo x > $TOKEN")
-
-    private suspend fun restore() {
-        val undo = pending()
-        if (undo.isEmpty()) return
-        val result = exec(undo)
-        if (ok(result)) { prefs?.edit()?.clear()?.commit(); disarm(); status = "Dikembalikan" }
-        else status = result
-        left = 0
-    }
-
-    fun keep() {
-        scope.launch {
-            mutex.withLock {
-                if (left == 0) return@withLock
-                if (ok(disarm())) {
-                    timer?.cancel(); left = 0; prefs?.edit()?.clear()?.commit(); status = "Disimpan"
-                }
-            }
-        }
-    }
-
-    fun resetAll(cmd: String) {
-        timer?.cancel()
-        scope.launch {
-            mutex.withLock {
-                disarm()
-                val result = exec(cmd)
-                if (ok(result)) prefs?.edit()?.clear()?.commit()
-                left = 0; status = result
-            }
-            refresh()
         }
     }
 }
