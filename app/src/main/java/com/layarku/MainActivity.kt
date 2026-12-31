@@ -1,6 +1,5 @@
 package com.layarku
 
-import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +37,12 @@ var logFile: File? = null
 @Synchronized
 fun log(msg: String) {
     val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-    runCatching { logFile?.appendText("$time  $msg\n") }
+    runCatching {
+        logFile?.let { f ->
+            if (f.length() > 100_000) f.writeText(f.readText().takeLast(50_000))
+            f.appendText("$time  $msg\n")
+        }
+    }
 }
 
 fun sh(cmd: String): String {
@@ -48,7 +53,7 @@ fun sh(cmd: String): String {
         val p = m.invoke(null, arrayOf("sh", "-c", "($cmd) 2>&1"), null, null) as Process
         val out = p.inputStream.bufferedReader().readText().trim()
         val code = p.waitFor()
-        if (code != 0 || "Error" in out || "Exception" in out) "GAGAL: $out" else "Berhasil. $out"
+        if (code != 0 || out.startsWith("Error") || "Exception" in out) "GAGAL: $out" else "Berhasil. $out"
     } catch (e: Exception) { "GAGAL: Shizuku belum siap ($e)" }
     log("> $cmd\n$result")
     return result
@@ -58,8 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         logFile = File(filesDir, "log.txt")
-        val old = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e -> log("CRASH: ${e.stackTraceToString()}"); old?.uncaughtException(t, e) }
+        Guard.start(this)
         enableEdgeToEdge()
         setContent {
             val dark = isSystemInDarkTheme()
@@ -76,45 +80,36 @@ fun Screen() {
     val haze = remember { HazeState() }
     val glass = HazeStyle(backgroundColor = c.background, tint = HazeTint(c.surface.copy(alpha = 0.6f)), blurRadius = 24.dp)
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf("Aktifkan Shizuku, lalu ketuk Beri izin") }
-    var sat by remember { mutableFloatStateOf(1f) }
-    var dpi by remember { mutableFloatStateOf(440f) }
-    var width by remember { mutableStateOf("1080") }
-    var height by remember { mutableStateOf("2400") }
-    var info by remember { mutableStateOf("Ketuk Muat ulang") }
-    var tab by remember { mutableIntStateOf(0) }
+    val prefs = LocalContext.current.getSharedPreferences("ui", 0)
+    var sat by remember { mutableFloatStateOf(prefs.getFloat("sat", 1f)) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     var logs by remember { mutableStateOf("") }
     val context = LocalContext.current
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null) status = runCatching {
-            context.contentResolver.openOutputStream(uri)!!.use { it.write(logs.toByteArray()) }
-            "Log tersimpan"
-        }.getOrElse { log("Simpan log: $it"); "Gagal menyimpan log" }
-    }
-    var revert by remember { mutableStateOf<Job?>(null) }
-    var left by remember { mutableIntStateOf(0) }
-
-    fun refresh() { scope.launch { info = withContext(Dispatchers.IO) { sh("wm size; wm density") } } }
-    fun readLog() { logs = runCatching { logFile!!.readText() }.getOrDefault("") }
-    fun run(cmd: String) { scope.launch { status = withContext(Dispatchers.IO) { sh(cmd) }; refresh() } }
-    fun risky(apply: String, undo: String) {
-        revert?.cancel()
-        run(apply)
-        revert = scope.launch {
-            for (i in 10 downTo 1) { left = i; delay(1000) }
-            left = 0; run(undo)
+        if (uri != null) scope.launch {
+            Guard.status = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)!!.use { it.write(logFile!!.readBytes()) }
+                    "Log tersimpan"
+                }.getOrElse { log("Simpan log: $it"); "Gagal menyimpan log" }
+            }
         }
     }
+
+    fun readLog() {
+        scope.launch { logs = withContext(Dispatchers.IO) { runCatching { logFile!!.readText() }.getOrDefault("") } }
+    }
+    LaunchedEffect(tab) { if (tab == 1) readLog() }
 
     Box(Modifier.fillMaxSize().background(c.background)) {
         Column(Modifier.fillMaxSize().hazeSource(haze).background(c.background)
             .verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding()
-            .padding(top = 64.dp, bottom = 150.dp, start = 12.dp, end = 12.dp)) {
+            .padding(top = 64.dp, bottom = 170.dp, start = 12.dp, end = 12.dp)) {
 
             if (tab == 1) {
                 Section("Log") {
                     Item("Muat ulang") { readLog() }
-                    Item("Unduh log") { readLog(); save.launch("layarku-log.txt") }
+                    Item("Unduh log") { save.launch("layarku-log.txt") }
                     Item("Hapus log") { runCatching { logFile?.writeText("") }; readLog() }
                     SelectionContainer {
                         Text(logs.takeLast(20000).ifEmpty { "Belum ada log" }, color = c.onSurface, fontSize = 12.sp)
@@ -122,13 +117,13 @@ fun Screen() {
                 }
             } else {
                 Section("Layar sekarang") {
-                    Text(info, color = c.onSurface)
-                    Item("Muat ulang") { refresh() }
+                    Text(Guard.info, color = c.onSurface)
+                    Item("Muat ulang") { Guard.refresh() }
                 }
                 Section("Izin") {
                     Item("Beri izin Shizuku") {
-                        status = try {
-                            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) "Izin sudah aktif"
+                        Guard.status = try {
+                            if (Guard.granted()) { Guard.refresh(); "Izin sudah aktif" }
                             else { Shizuku.requestPermission(1); "Izinkan di dialog yang muncul" }
                         } catch (e: Exception) { "Shizuku belum berjalan" }
                     }
@@ -136,30 +131,38 @@ fun Screen() {
                 Section("Warna") {
                     Text("Saturasi ${sat.times(100).toInt()}%", color = c.onSurface)
                     Slider(sat, { sat = it }, valueRange = 0f..1f,
-                        onValueChangeFinished = { run("cmd color_display set-saturation ${(sat * 100).toInt()}") })
+                        onValueChangeFinished = {
+                            prefs.edit().putFloat("sat", sat).apply()
+                            Guard.run("cmd color_display set-saturation ${(sat * 100).toInt()}")
+                        })
                 }
                 Section("Resolusi") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Field(width, "Lebar", Modifier.weight(1f)) { width = it }
-                        Field(height, "Tinggi", Modifier.weight(1f)) { height = it }
+                        Field(Guard.width, "Lebar", Modifier.weight(1f)) { Guard.width = it }
+                        Field(Guard.height, "Tinggi", Modifier.weight(1f)) { Guard.height = it }
                     }
                     Item("Terapkan resolusi") {
-                        val w = width.toIntOrNull() ?: 0
-                        val h = height.toIntOrNull() ?: 0
-                        if (w in 320..2160 && h in 640..4800) risky("wm size ${w}x$h", "wm size reset")
-                        else status = "Lebar 320-2160, tinggi 640-4800"
+                        val w = Guard.width.toIntOrNull() ?: 0
+                        val h = Guard.height.toIntOrNull() ?: 0
+                        if (w in 320..2160 && h in 640..4800) Guard.risky("size", "${w}x$h")
+                        else Guard.status = "Lebar 320-2160, tinggi 640-4800"
                     }
-                    Item("Asli") { revert?.cancel(); left = 0; run("wm size reset") }
+                    Item("Asli") { Guard.resetAll("wm size reset") }
                 }
                 Section("Kerapatan layar") {
+                    // Sisi terpendek minimal 320dp agar UI tetap bisa dipakai
+                    val short = minOf(Guard.width.toIntOrNull() ?: 1080, Guard.height.toIntOrNull() ?: 2400)
+                    val max = (short / 2f).coerceAtLeast(201f)
+                    val dpi = Guard.dpi.coerceIn(200f, max)
                     Text("${dpi.toInt()} DPI", color = c.onSurface)
-                    Slider(dpi, { dpi = it }, valueRange = 200f..1000f)
-                    Item("Terapkan DPI") { risky("wm density ${dpi.toInt()}", "wm density reset") }
+                    Slider(dpi, { Guard.dpi = it }, valueRange = 200f..max)
+                    Item("Terapkan DPI") { Guard.risky("density", "${dpi.toInt()}") }
                 }
                 Section("Pemulihan") {
                     Item("Kembalikan semua") {
-                        revert?.cancel(); left = 0; sat = 1f
-                        run("wm size reset; wm density reset; cmd color_display set-saturation 100")
+                        sat = 1f
+                        prefs.edit().putFloat("sat", 1f).apply()
+                        Guard.resetAll("wm size reset && wm density reset && cmd color_display set-saturation 100")
                     }
                 }
             }
@@ -170,22 +173,15 @@ fun Screen() {
             Text("LayarKu", fontSize = 20.sp, color = c.onSurface)
         }
 
-        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp)).hazeEffect(haze, glass)
-            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(28.dp))
-            .padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (left > 0) "Kembali otomatis: $left dtk" else status, Modifier.weight(1f),
-                    color = c.onSurface, fontSize = 13.sp, maxLines = 3)
-                if (left > 0) TextButton({ revert?.cancel(); left = 0 }) { Text("Simpan") }
+        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).hazeEffect(haze, glass)
+                .padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (Guard.left > 0) "Kembali otomatis: ${Guard.left} dtk" else Guard.status,
+                    Modifier.weight(1f), color = c.onSurface, fontSize = 13.sp, maxLines = 3)
+                if (Guard.left > 0) TextButton({ Guard.keep() }) { Text("Simpan") }
             }
-            Row {
-                listOf("Layar", "Log").forEachIndexed { i, name ->
-                    TextButton({ tab = i; if (i == 1) readLog() }, Modifier.weight(1f)) {
-                        Text(name, color = if (tab == i) Blue else c.onSurface)
-                    }
-                }
-            }
+            GlassTabBar(listOf("Layar", "Log"), tab, haze) { tab = it }
         }
     }
 }
