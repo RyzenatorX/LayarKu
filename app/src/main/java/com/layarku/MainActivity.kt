@@ -207,4 +207,4 @@ fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
 fun Item(label: String, onClick: () -> Unit) {
     Text(label, Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
         color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
-}y
+}
