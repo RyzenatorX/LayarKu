@@ -1,74 +1,112 @@
 package com.layarku
 
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.os.Build
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.*
-import kotlin.math.abs
-import kotlin.math.roundToInt
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
-private fun rim(top: Float) = Brush.verticalGradient(
-    listOf(Color.White.copy(alpha = top), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = top / 2))
-)
+// Membengkokkan gambar di dekat tepi, seperti lensa
+private const val LENS = """
+uniform shader img;
+uniform float2 size;
+uniform float band;
+half4 main(float2 p) {
+    float r = size.y * 0.5;
+    float2 c = p - size * 0.5;
+    float2 q = float2(max(abs(c.x) - (size.x * 0.5 - r), 0.0) * sign(c.x), c.y);
+    float len = length(q);
+    float t = clamp((len - (r - band)) / band, 0.0, 1.0);
+    return img.eval(p - q / max(len, 0.001) * t * t * band * 0.9);
+}
+"""
 
 @Composable
-fun GlassTabBar(tabs: List<String>, selected: Int, haze: HazeState, onSelect: (Int) -> Unit) {
+fun GlassTabBar(tabs: List<Pair<String, String>>, pager: PagerState, behind: GraphicsLayer) {
     val c = MaterialTheme.colorScheme
-    val select by rememberUpdatedState(onSelect)
-    val glass = HazeStyle(backgroundColor = c.background, tint = HazeTint(c.surface.copy(alpha = 0.35f)), blurRadius = 30.dp)
+    val scope = rememberCoroutineScope()
+    val glass = rememberGraphicsLayer()
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var held by remember { mutableStateOf(false) }
+    val press by animateFloatAsState(if (held) 1f else 0f, spring(0.55f, 300f), label = "press")
+    val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LENS) else null }
+    val rim = Brush.verticalGradient(listOf(Color.White.copy(0.85f), Color.White.copy(0.1f), Color.White.copy(0.45f)))
 
-    BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp).clip(CircleShape).hazeEffect(haze, glass)
-        .border(1.dp, rim(0.6f), CircleShape).padding(4.dp)) {
-        val tabWidth = maxWidth / tabs.size
-        val px = with(LocalDensity.current) { tabWidth.toPx() }
-        val last = tabs.lastIndex.toFloat()
-        var drag by remember { mutableStateOf<Float?>(null) }
-        val target = drag ?: selected.toFloat()
-        val pos by animateFloatAsState(target, spring(0.65f, Spring.StiffnessMediumLow), label = "pos")
-        val press by animateFloatAsState(if (drag != null) 1f else 0f, label = "press")
-
-        // Gelembung kaca: melar saat bergerak, membesar saat ditahan
-        Box(Modifier.offset { IntOffset((pos * px).roundToInt(), 0) }.width(tabWidth).fillMaxHeight()
-            .graphicsLayer {
-                val stretch = (abs(target - pos) * 0.2f).coerceAtMost(0.2f)
-                scaleX = 1f + stretch + press * 0.04f
-                scaleY = 1f - stretch / 2 + press * 0.04f
+    BoxWithConstraints(Modifier.fillMaxWidth().height(72.dp)
+        .graphicsLayer { scaleX = 1f + press * 0.02f; scaleY = 1f + press * 0.02f }
+        .onGloballyPositioned { origin = it.positionInRoot() }
+        .clip(CircleShape)
+        .drawBehind {
+            val blur = RenderEffect.createBlurEffect(5.dp.toPx(), 5.dp.toPx(), Shader.TileMode.CLAMP)
+            glass.renderEffect = if (Build.VERSION.SDK_INT >= 33 && shader != null) {
+                shader.setFloatUniform("size", size.width, size.height)
+                shader.setFloatUniform("band", 22.dp.toPx())
+                RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(shader, "img"), blur)
+                    .asComposeRenderEffect()
+            } else blur.asComposeRenderEffect()
+            glass.record(IntSize(size.width.toInt(), size.height.toInt())) {
+                translate(-origin.x, -origin.y) { drawLayer(behind) }
             }
-            .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(Blue.copy(alpha = 0.38f), Blue.copy(alpha = 0.14f))))
-            .border(1.dp, rim(0.8f), CircleShape))
+            drawLayer(glass)
+            drawRect(c.surface.copy(alpha = 0.42f))
+        }
+        .border(1.2.dp, rim, CircleShape)) {
+        val item = constraints.maxWidth.toFloat() / tabs.size
 
-        Row(Modifier.fillMaxSize().pointerInput(px, tabs.size) {
+        // Gelembung mengikuti posisi halaman, jadi geraknya menyatu dengan geseran
+        Box(Modifier.fillMaxHeight().width(maxWidth / tabs.size)
+            .graphicsLayer {
+                val move = pager.currentPageOffsetFraction
+                val stretch = kotlin.math.abs(move) * 0.35f
+                translationX = (pager.currentPage + move) * item
+                scaleX = 1f + stretch + press * 0.08f
+                scaleY = 1f - stretch * 0.3f + press * 0.08f
+            }
+            .padding(5.dp).clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(Color.White.copy(0.35f), Blue.copy(0.28f))))
+            .border(1.dp, rim, CircleShape))
+
+        Row(Modifier.fillMaxSize().pointerInput(item) {
+            val settle = { held = false; scope.launch { pager.animateScrollToPage(pager.currentPage) }; Unit }
             detectHorizontalDragGestures(
-                onDragStart = { drag = (it.x / px - 0.5f).coerceIn(0f, last) },
-                onDragEnd = { drag?.let { select(it.roundToInt()) }; drag = null },
-                onDragCancel = { drag = null }
+                onDragStart = { held = true }, onDragEnd = settle, onDragCancel = settle
             ) { change, amount ->
                 change.consume()
-                drag = ((drag ?: 0f) + amount / px).coerceIn(0f, last)
+                pager.dispatchRawDelta(amount / item * pager.layoutInfo.pageSize)
             }
         }) {
-            tabs.forEachIndexed { i, name ->
-                Box(Modifier.weight(1f).fillMaxHeight()
-                    .clickable(interactionSource = null, indication = null) { select(i) },
-                    contentAlignment = Alignment.Center) {
-                    Text(name, color = c.onSurface,
-                        fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal)
+            tabs.forEachIndexed { i, (emoji, name) ->
+                Column(Modifier.weight(1f).fillMaxHeight()
+                    .clickable(interactionSource = null, indication = null) {
+                        scope.launch { pager.animateScrollToPage(i, animationSpec = spring(0.8f, 260f)) }
+                    },
+                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(emoji, fontSize = 20.sp)
+                    Text(name, fontSize = 12.sp, color = c.onSurface)
                 }
             }
         }
