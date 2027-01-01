@@ -2,7 +2,6 @@ package com.layarku
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,11 +23,11 @@ import rikka.shizuku.Shizuku
 @Composable
 private fun Page(title: String, hint: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding()
-        .navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 170.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Column {
-            Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
-            Text(hint, fontSize = 15.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+        .navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 170.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(start = 8.dp)) {
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+            Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
         }
         content()
     }
@@ -36,17 +35,18 @@ private fun Page(title: String, hint: String, content: @Composable ColumnScope.(
 
 @Composable
 private fun CardBox(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.animateContentSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            content()
+    Column {
+        Text(title, Modifier.padding(start = 16.dp, bottom = 6.dp), fontSize = 14.sp, color = Blue)
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
         }
     }
 }
 
 @Composable
 private fun Big(label: String, onClick: () -> Unit) {
-    Button(onClick, Modifier.fillMaxWidth().height(52.dp)) { Text(label, fontSize = 16.sp) }
+    Text(label, Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        fontSize = 16.sp, color = Blue)
 }
 
 @Composable
