@@ -50,7 +50,7 @@ private fun Big(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun HomePage() = Page("Halo! 👋", "Atur layar HP dengan aman dan mudah.") {
+fun HomePage() = Page("LayarKu", "Atur layar HP dengan aman dan mudah.") {
     CardBox("Mulai di sini") {
         Text("Nyalakan aplikasi Shizuku, lalu beri izin.")
         Big("Beri izin") {
