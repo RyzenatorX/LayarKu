@@ -115,4 +115,9 @@ fun GlassTabBar(tabs: List<Pair<String, String>>, pager: PagerState, behind: Gra
                     },
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(emoji, fontSize = 20.sp)
-                    Text(name,
+                    Text(name, fontSize = 12.sp, color = c.onSurface)
+                }
+            }
+        }
+    }
+}
