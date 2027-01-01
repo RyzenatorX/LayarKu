@@ -81,10 +81,10 @@ fun App() {
         }.background(c.background)) {
             // Gumpalan warna lembut, biar efek kacanya terlihat
             Box(Modifier.align(Alignment.BottomStart).offset((-60).dp, (-40).dp).size(220.dp)
-                .background(Color(0x554FC3F7), RoundedCornerShape(110.dp)))
+                .background(Color(0x994FC3F7), RoundedCornerShape(110.dp)))
             Box(Modifier.align(Alignment.BottomEnd).offset(50.dp, (-10).dp).size(180.dp)
-                .background(Color(0x55FFB74D), RoundedCornerShape(90.dp)))
-            HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+                .background(Color(0x99FFB74D), RoundedCornerShape(90.dp)))
+            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
                 when (page) {
                     0 -> HomePage()
                     1 -> ScreenPage()
