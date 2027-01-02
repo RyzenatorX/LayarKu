@@ -69,7 +69,6 @@ fun GlassTabBar(tabs: List<Pair<String, String>>, pager: PagerState, behind: Gra
         Brush.verticalGradient(listOf(Color.White.copy(0.5f), Color.White.copy(0.05f), Color.White.copy(0.25f)))
     }
 
-    // Dua pegas beda kecepatan = efek tetesan cair
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }.collect { v ->
             launch { head.animateTo(v, spring(0.8f, 900f)) }
