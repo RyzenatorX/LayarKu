@@ -22,7 +22,7 @@ import rikka.shizuku.Shizuku
 
 @Composable
 private fun Page(title: String, hint: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding()
+    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().verticalScroll(rememberScrollState())
         .navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 170.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.padding(start = 8.dp)) {
@@ -67,8 +67,9 @@ fun HomePage() = Page("LayarKu", "Atur layar HP dengan aman dan mudah.") {
     val prefs = LocalContext.current.getSharedPreferences("ui", 0)
     CardBox("Layar terasa aneh?") {
         Big("Kembalikan seperti semula") {
-            prefs.edit().putFloat("sat", 1f).apply()
-            Guard.resetAll("wm size reset && wm density reset && cmd color_display set-saturation 100")
+            Guard.resetAll("wm size reset && wm density reset && cmd color_display set-saturation 100") {
+                if (it) prefs.edit().putFloat("sat", 1f).apply()
+            }
         }
     }
 }
@@ -83,14 +84,16 @@ fun ScreenPage() = Page("Layar", "Kalau tidak disimpan, kembali otomatis dalam 1
         Big("Coba resolusi") {
             val w = Guard.width.toIntOrNull() ?: 0
             val h = Guard.height.toIntOrNull() ?: 0
-            if (w in 320..2160 && h in 640..4800) Guard.risky("size", "${w}x$h")
+            if (w > 0 && h > 0 && Guard.ratio > 0 &&
+                kotlin.math.abs(maxOf(w, h).toFloat() / minOf(w, h) / Guard.ratio - 1) > 0.1f)
+                Guard.status = "Rasio beda jauh dari layar asli, bisa gepeng"
+            else if (w in 320..2160 && h in 640..4800) Guard.risky("size", "${w}x$h")
             else Guard.status = "Lebar 320-2160, tinggi 640-4800"
         }
         TextButton({ Guard.resetAll("wm size reset") }) { Text("Pakai resolusi asli") }
     }
     CardBox("Ukuran tampilan (DPI)") {
-        val short = minOf(Guard.width.toIntOrNull() ?: 1080, Guard.height.toIntOrNull() ?: 2400)
-        val max = (short / 2f).coerceAtLeast(201f)
+        val max = (Guard.shortSide / 2f).coerceAtLeast(201f)
         val dpi = Guard.dpi.coerceIn(200f, max)
         Text("${dpi.toInt()} DPI. Makin besar angkanya, makin besar tulisannya.")
         Slider(dpi, { Guard.dpi = it }, valueRange = 200f..max)
@@ -109,10 +112,14 @@ private fun NumberField(value: String, label: String, modifier: Modifier, onChan
 fun ColorPage() = Page("Warna", "Geser ke kiri supaya warna lebih kalem.") {
     val prefs = LocalContext.current.getSharedPreferences("ui", 0)
     var sat by remember { mutableFloatStateOf(prefs.getFloat("sat", 1f)) }
-    CardBox("Kecerahan warna: ${(sat * 100).toInt()}%") {
+    LaunchedEffect(Guard.status) { sat = prefs.getFloat("sat", 1f) }
+    CardBox("Saturasi: ${(sat * 100).toInt()}%") {
         Slider(sat, { sat = it }, onValueChangeFinished = {
-            prefs.edit().putFloat("sat", sat).apply()
-            Guard.run("cmd color_display set-saturation ${(sat * 100).toInt()}")
+            val value = sat
+            Guard.run("cmd color_display set-saturation ${(value * 100).toInt()}") {
+                if (it) prefs.edit().putFloat("sat", value).apply()
+                sat = prefs.getFloat("sat", 1f)
+            }
         })
         Text("0% membuat layar hitam putih.", fontSize = 13.sp)
     }
