@@ -45,8 +45,15 @@ fun sh(cmd: String): String {
             Array<String>::class.java, Array<String>::class.java, String::class.java)
         m.isAccessible = true
         val p = m.invoke(null, arrayOf("sh", "-c", "($cmd) 2>&1"), null, null) as Process
-        val out = p.inputStream.bufferedReader().readText().trim()
-        val code = p.waitFor()
+        // Matikan proses yang gantung lebih dari 8 detik
+        val killer = java.util.Timer()
+        killer.schedule(object : java.util.TimerTask() { override fun run() = p.destroy() }, 8000)
+        val out: String
+        val code: Int
+        try {
+            out = p.inputStream.bufferedReader().readText().trim()
+            code = p.waitFor()
+        } finally { killer.cancel() }
         if (code != 0 || out.startsWith("Error") || "Exception" in out) "GAGAL: $out" else "Berhasil. $out"
     } catch (e: Exception) { "GAGAL: Shizuku belum siap ($e)" }
     log("> $cmd\n$result")
@@ -61,8 +68,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val scheme = if (isSystemInDarkTheme())
-                darkColorScheme(primary = Blue, background = Color(0xFF111A2B), surface = Color(0xFF1C273A))
-            else lightColorScheme(primary = Blue, background = Color(0xFFF0F6FF), surface = Color.White)
+                darkColorScheme(primary = Blue, background = Color(0xFF0E1621), surface = Color(0xFF17212B))
+            else lightColorScheme(primary = Blue, background = Color(0xFFEFF3F8), surface = Color.White)
             MaterialTheme(scheme) { App() }
         }
     }
@@ -74,17 +81,11 @@ fun App() {
     val pager = rememberPagerState { 4 }
     val behind = rememberGraphicsLayer()
     Box(Modifier.fillMaxSize()) {
-        // Isi direkam supaya bisa dibiaskan oleh kaca di atasnya
         Box(Modifier.fillMaxSize().drawWithContent {
             behind.record { this@drawWithContent.drawContent() }
             drawLayer(behind)
         }.background(c.background)) {
-            // Gumpalan warna lembut, biar efek kacanya terlihat
-            Box(Modifier.align(Alignment.BottomStart).offset((-60).dp, (-40).dp).size(220.dp)
-                .background(Color(0x994FC3F7), RoundedCornerShape(110.dp)))
-            Box(Modifier.align(Alignment.BottomEnd).offset(50.dp, (-10).dp).size(180.dp)
-                .background(Color(0x99FFB74D), RoundedCornerShape(90.dp)))
-            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+            HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 3) { page ->
                 when (page) {
                     0 -> HomePage()
                     1 -> ScreenPage()
