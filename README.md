@@ -1,0 +1,1 @@
+**LayarKu** (Beta)  Atur tampilan layar Android tanpa root, lewat Shizuku.  - Ubah resolusi dan DPI, otomatis kembali dalam 10 detik kalau tidak disimpan - Atur saturasi warna (tidak semua HP mendukung) - Tampilan biru-putih, dark mode, efek kaca  Butuh Android 12+ dan Shizuku. Masih tahap pengembangan, mungkin ada bug. Gunakan dengan risiko sendir
