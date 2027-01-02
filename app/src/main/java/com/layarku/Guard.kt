@@ -12,7 +12,6 @@ import rikka.shizuku.Shizuku
 private const val TOKEN = "/data/local/tmp/layarku_token"
 private const val SECONDS = 10
 
-/** Hidup selama proses, jadi timer tidak ikut mati saat Activity dibuat ulang. */
 object Guard {
     var status by mutableStateOf("Aktifkan Shizuku, lalu ketuk Beri izin")
     var info by mutableStateOf("Belum dimuat")
@@ -20,6 +19,8 @@ object Guard {
     var width by mutableStateOf("")
     var height by mutableStateOf("")
     var dpi by mutableFloatStateOf(440f)
+    var shortSide by mutableIntStateOf(1080)
+    var ratio = 0f
 
     private val scope = MainScope()
     private val mutex = Mutex()
@@ -37,6 +38,7 @@ object Guard {
             if (result == PackageManager.PERMISSION_GRANTED) { status = "Izin aktif"; connect() }
             else status = "Izin ditolak"
         }
+        Shizuku.addBinderDeadListener { status = "Shizuku berhenti. Nyalakan lagi." }
         Shizuku.addBinderReceivedListenerSticky { connect() }
     }
 
@@ -45,9 +47,9 @@ object Guard {
     }.getOrDefault(false)
 
     private fun connect() {
-        if (!granted()) return
+        if (!granted()) { status = "Shizuku aktif. Ketuk Beri izin."; return }
+        status = "Izin aktif"
         scope.launch {
-            // Ada perubahan yang belum dikonfirmasi dari sesi sebelumnya
             mutex.withLock { if (left == 0) restore() }
             refresh()
         }
@@ -64,16 +66,21 @@ object Guard {
             val out = exec("wm size; wm density")
             info = out.removePrefix("Berhasil. ")
             if (!ok(out)) return@launch
-            // Baris Override muncul setelah Physical, jadi ambil yang terakhir
-            Regex("size: (\\d+)x(\\d+)").findAll(out).lastOrNull()?.let {
+            val sizes = Regex("size: (\\d+)x(\\d+)").findAll(out).toList()
+            sizes.lastOrNull()?.let {
                 width = it.groupValues[1]; height = it.groupValues[2]
+                shortSide = minOf(width.toInt(), height.toInt())
+            }
+            sizes.firstOrNull()?.let {
+                val a = it.groupValues[1].toFloat(); val b = it.groupValues[2].toFloat()
+                ratio = maxOf(a, b) / minOf(a, b)
             }
             Regex("density: (\\d+)").findAll(out).lastOrNull()?.let { dpi = it.groupValues[1].toFloat() }
         }
     }
 
-    fun run(cmd: String) {
-        scope.launch { status = mutex.withLock { exec(cmd) } }
+    fun run(cmd: String, done: (Boolean) -> Unit = {}) {
+        scope.launch { status = mutex.withLock { exec(cmd) }; done(ok(status)) }
     }
 
     /** kind: "size" atau "density" */
@@ -83,23 +90,20 @@ object Guard {
                 val now = exec("wm $kind")
                 if (!ok(now)) { status = now; return@withLock }
                 timer?.cancel()
-                // Simpan nilai asal hanya sekali, supaya perubahan beruntun tetap bisa dipulihkan
                 if (prefs?.contains(kind) != true) {
                     val before = Regex("Override \\w+: ([0-9x]+)").find(now)?.groupValues?.get(1) ?: "reset"
                     prefs?.edit()?.putString(kind, "wm $kind $before")?.commit()
                 }
-                // Cadangan di sisi shell, jalan walau app mati
                 val token = System.currentTimeMillis().toString()
                 val armed = exec("echo $token > $TOKEN && { setsid sh -c 'sleep ${SECONDS + 5}; " +
                     "[ \"\$(cat $TOKEN)\" = $token ] && { ${pending()}; }' >/dev/null 2>&1 </dev/null & }")
-                if (!ok(armed)) { status = armed; restore(); return@withLock }
+                if (!ok(armed)) { restore(); if (pending().isEmpty()) status = armed; return@withLock }
                 val result = exec("wm $kind $value")
                 status = result
-                if (!ok(result)) { restore(); return@withLock }
+                if (!ok(result)) { restore(); if (pending().isEmpty()) status = result; return@withLock }
                 left = SECONDS
                 timer = scope.launch {
                     while (left > 0) { delay(1000); left-- }
-                    // Job terpisah, supaya tidak terpotong oleh timer?.cancel()
                     scope.launch { mutex.withLock { restore() }; refresh() }
                 }
             }
@@ -122,22 +126,22 @@ object Guard {
         scope.launch {
             mutex.withLock {
                 if (left == 0) return@withLock
-                if (ok(disarm())) {
+                val off = disarm()
+                if (!ok(off)) status = "Gagal menyimpan: $off"
+                else {
                     timer?.cancel(); left = 0; prefs?.edit()?.clear()?.commit(); status = "Disimpan"
                 }
             }
         }
     }
 
-    fun resetAll(cmd: String) {
+    fun resetAll(cmd: String, done: (Boolean) -> Unit = {}) {
         scope.launch {
             mutex.withLock {
                 timer?.cancel()
                 left = 0
-                // Batalkan dulu yang belum dikonfirmasi
                 restore()
-                // Kalau restore gagal, cadangan shell tetap aktif
-                if (pending().isEmpty()) status = exec(cmd)
+                if (pending().isEmpty()) { status = exec(cmd); done(ok(status)) }
             }
             refresh()
         }
